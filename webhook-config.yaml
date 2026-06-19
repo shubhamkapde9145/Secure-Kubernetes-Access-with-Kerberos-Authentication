@@ -1,0 +1,24 @@
+# Webhook authentication config for kube-apiserver.
+# This is a kubeconfig-formatted file (NOT a Kubernetes API object) -
+# it tells kube-apiserver where the Kerberos webhook authenticator
+# lives and which CA cert to trust for that endpoint.
+#
+# Reference it from the kube-apiserver static pod manifest with:
+#   --authentication-token-webhook-config-file=/etc/kubernetes/webhook-config.yaml
+#   --authentication-token-webhook-cache-ttl=2m0s
+
+apiVersion: v1
+kind: Config
+clusters:
+  - name: kerberos-webhook
+    cluster:
+      certificate-authority: /etc/kubernetes/pki/webhook-ca.crt
+      server: https://127.0.0.1:9443/authenticate
+users:
+  - name: kube-apiserver
+contexts:
+  - name: webhook
+    context:
+      cluster: kerberos-webhook
+      user: kube-apiserver
+current-context: webhook

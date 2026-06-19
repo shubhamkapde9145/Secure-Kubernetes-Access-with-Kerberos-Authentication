@@ -1,0 +1,120 @@
+# Bonus phase: a sample app protected by Kerberos SSO (SPNEGO),
+# using an Apache httpd + mod_auth_gssapi sidecar in front of the
+# app container. The sidecar validates incoming SPNEGO tickets
+# against the HTTP/app.example.com keytab and only forwards
+# authenticated requests to the app on localhost:8080.
+#
+# Prerequisites:
+#   1. Build & push the custom Apache+mod_auth_gssapi image:
+#        cd sso-sidecar-image && docker build -t <your-registry>/apache-gssapi:latest .
+#        docker push <your-registry>/apache-gssapi:latest
+#      (stock Apache images do not include mod_auth_gssapi - see Dockerfile)
+#   2. Create the keytab secret:
+#        kubectl create secret generic app-keytab \
+#          --from-file=app.keytab=/etc/kerberos-sso/app.keytab
+#   3. Replace the gssapi-sidecar image below with your pushed image.
+#
+# Apply with: kubectl apply -f sample-app-spnego.yaml
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gssapi-sidecar-conf
+data:
+  gssapi.conf: |
+    LoadModule auth_gssapi_module modules/mod_auth_gssapi.so
+    Listen 80
+
+    <VirtualHost *:80>
+        ServerName app.example.com
+
+        <Location />
+            AuthType GSSAPI
+            AuthName "Kerberos Login"
+            GssapiCredStore keytab:/etc/secrets/app.keytab
+            GssapiAllowedMech krb5
+            Require valid-user
+        </Location>
+
+        ProxyPreserveHost On
+        ProxyPass / http://127.0.0.1:8080/
+        ProxyPassReverse / http://127.0.0.1:8080/
+
+        # Forward the authenticated principal to the backend app
+        # so the app itself knows who the caller is.
+        RequestHeader set X-Remote-User "%{REMOTE_USER}e"
+    </VirtualHost>
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sample-app-sso
+  labels:
+    app: sample-app-sso
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sample-app-sso
+  template:
+    metadata:
+      labels:
+        app: sample-app-sso
+    spec:
+      containers:
+        - name: app
+          image: hashicorp/http-echo:1.0
+          args:
+            - "-text=Hello, authenticated Kerberos user!"
+            - "-listen=:8080"
+          ports:
+            - containerPort: 8080
+
+        - name: gssapi-sidecar
+          image: <your-registry>/apache-gssapi:latest   # built from manifests/sso-sidecar-image/Dockerfile
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: gssapi-conf
+              mountPath: /etc/apache2/sites-enabled/gssapi.conf
+              subPath: gssapi.conf
+            - name: app-keytab
+              mountPath: /etc/secrets
+              readOnly: true
+
+      volumes:
+        - name: gssapi-conf
+          configMap:
+            name: gssapi-sidecar-conf
+        - name: app-keytab
+          secret:
+            secretName: app-keytab
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sample-app-sso
+spec:
+  selector:
+    app: sample-app-sso
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sample-app-sso
+spec:
+  rules:
+    - host: app.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sample-app-sso
+                port:
+                  number: 80

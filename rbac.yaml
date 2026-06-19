@@ -1,0 +1,33 @@
+# Maps Kerberos-authenticated identities (as returned by the webhook
+# authenticator's TokenReview response) to Kubernetes RBAC roles.
+#
+# alice@EXAMPLE.COM -> cluster-admin (full access)
+# bob@EXAMPLE.COM   -> view (read-only)
+#
+# Apply with: kubectl apply -f rbac.yaml
+
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kerberos-admins-binding
+subjects:
+  - kind: User
+    name: alice@EXAMPLE.COM
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: cluster-admin
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kerberos-viewers-binding
+subjects:
+  - kind: User
+    name: bob@EXAMPLE.COM
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: ClusterRole
+  name: view
+  apiGroup: rbac.authorization.k8s.io
